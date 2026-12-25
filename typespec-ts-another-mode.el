@@ -208,7 +208,7 @@ the tree-sitter `typespec-ts-another-mode' grammar."
     `( (decorator
          ("@") @font-lock-property-name-face
          name: (identifier_or_member_expression) @font-lock-property-name-face)
-       (augment_decorator_statement     name: (identifier) @font-lock-property-name-face)
+       (augment_decorator_statement     name: (identifier_or_member_expression) @font-lock-property-name-face)
        (decorator_declaration_statement name: (identifier) @font-lock-property-name-face))
 
     :language 'typespec
@@ -228,7 +228,7 @@ the tree-sitter `typespec-ts-another-mode' grammar."
 
     :language 'typespec
     :feature 'function
-    `(operation_statement name: (identifier) @font-lock-function-name-face))
+    `((operation_statement name: (identifier) @font-lock-function-name-face)))
   "Tree-sitter font-lock settings for `typespec-ts-another-mode'.")
 
 (defvar typespec-ts-another-mode--font-lock-feature-list
