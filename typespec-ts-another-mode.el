@@ -266,6 +266,10 @@ the tree-sitter `typespec-ts-another-mode' grammar."
     ;; Indent.
     (setq-local treesit-simple-indent-rules typespec-ts-another-mode--indent-rules)
 
+    ;; Electric indent.
+    ;; Reindent the line when typing a character that closes a block or ends an item.
+    (setq-local electric-indent-chars (append "{}()[]:;,<>" electric-indent-chars))
+
     (treesit-major-mode-setup)
 
     ;; To compatible with typespec-ts-mode.
