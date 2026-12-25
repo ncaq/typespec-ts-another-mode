@@ -247,6 +247,22 @@ tags and links inside comments."
     `((operation_statement name: (identifier) @font-lock-function-name-face)))
   "Tree-sitter font-lock settings for `typespec-ts-another-mode'.")
 
+(defun typespec-ts-another-mode--fontify-uri (node override start end &rest _)
+  "Fontify the uri NODE of the `comment' language with the `link' face.
+OVERRIDE, START and END are the same as the ones of
+the capture functions of `treesit-font-lock-rules'.
+
+The face never goes out of the comment where NODE starts.
+When nothing separates a URL from the end of its comment
+and the comment from the code after it,
+NODE goes on into the next comment and covers the code between them."
+  (let* ((node-start (treesit-node-start node))
+          (comment-end (treesit-node-end (treesit-node-at node-start 'typespec)))
+          (face-start (max start node-start))
+          (face-end (min end (treesit-node-end node) comment-end)))
+    (when (< face-start face-end)
+      (treesit-fontify-with-override face-start face-end 'link override))))
+
 (defvar typespec-ts-another-mode--comment-font-lock-settings
   (treesit-font-lock-rules
     :language 'comment
@@ -255,7 +271,7 @@ tags and links inside comments."
     :override t
     `( (tag (name) @font-lock-warning-face)
        (tag (user) @font-lock-constant-face)
-       (uri) @link))
+       (uri) @typespec-ts-another-mode--fontify-uri))
   "Tree-sitter font-lock settings for the `comment' language.
 It is embedded in the comments of `typespec-ts-another-mode'.")
 
