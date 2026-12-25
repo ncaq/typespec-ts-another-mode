@@ -14,6 +14,17 @@ This mode uses [tree-sitter-typespec](https://github.com/happenslol/tree-sitter-
 I have a PR out to [treesit-auto](https://github.com/renzmann/treesit-auto) and will use that when it is imported.
 Or run the `(typespec-ts-another-mode-grammar-install)` only the first time.
 
+It also installs [tree-sitter-comment](https://github.com/stsewd/tree-sitter-comment/).
+
+# Injections
+
+Comments are parsed with [tree-sitter-comment](https://github.com/stsewd/tree-sitter-comment/),
+following the injection query of tree-sitter-typespec.
+Tags like `TODO:` or `FIXME(user):` and URLs inside comments are highlighted.
+
+The `comment` grammar is optional.
+Without it, this mode works as before and comments are highlighted as plain comments.
+
 # LSP
 
 lsp-mode already supports typespec.

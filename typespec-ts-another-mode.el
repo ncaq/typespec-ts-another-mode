@@ -45,11 +45,27 @@
 
 (require 'c-ts-common)
 
+;; Emacs 29 does not have this variable.
+(defvar treesit-primary-parser)
+
 (defcustom typespec-ts-another-mode-grammar
   '("https://github.com/happenslol/tree-sitter-typespec/")
   "URL or a cons cell of URL and revision.
 Configuration for downloading and installing
 the tree-sitter `typespec-ts-another-mode' grammar."
+  :type '(choice (string :tag "URL")
+           (cons :tag "URL and Revision"
+             (string :tag "URL")
+             (string :tag "Revision")))
+  :group 'typespec-ts-another)
+
+(defcustom typespec-ts-another-mode-comment-grammar
+  '("https://github.com/stsewd/tree-sitter-comment/")
+  "URL or a cons cell of URL and revision.
+Configuration for downloading and installing
+the tree-sitter `comment' grammar.
+`typespec-ts-another-mode' uses it to highlight
+tags and links inside comments."
   :type '(choice (string :tag "URL")
            (cons :tag "URL and Revision"
              (string :tag "URL")
@@ -208,7 +224,7 @@ the tree-sitter `typespec-ts-another-mode' grammar."
     `( (decorator
          ("@") @font-lock-property-name-face
          name: (identifier_or_member_expression) @font-lock-property-name-face)
-       (augment_decorator_statement     name: (identifier) @font-lock-property-name-face)
+       (augment_decorator_statement     name: (identifier_or_member_expression) @font-lock-property-name-face)
        (decorator_declaration_statement name: (identifier) @font-lock-property-name-face))
 
     :language 'typespec
@@ -228,11 +244,82 @@ the tree-sitter `typespec-ts-another-mode' grammar."
 
     :language 'typespec
     :feature 'function
-    `(operation_statement name: (identifier) @font-lock-function-name-face))
+    `((operation_statement name: (identifier) @font-lock-function-name-face)))
   "Tree-sitter font-lock settings for `typespec-ts-another-mode'.")
 
+(defun typespec-ts-another-mode--fontify-uri (node override start end &rest _)
+  "Fontify the uri NODE of the `comment' language with the `link' face.
+OVERRIDE, START and END are the same as the ones of
+the capture functions of `treesit-font-lock-rules'.
+
+The face never goes out of the comment where NODE starts.
+When nothing separates a URL from the end of its comment
+and the comment from the code after it,
+NODE goes on into the next comment and covers the code between them."
+  (let* ((node-start (treesit-node-start node))
+          (comment-end (treesit-node-end (treesit-node-at node-start 'typespec)))
+          (face-start (max start node-start))
+          (face-end (min end (treesit-node-end node) comment-end)))
+    (when (< face-start face-end)
+      (treesit-fontify-with-override face-start face-end 'link override))))
+
+(defvar typespec-ts-another-mode--comment-font-lock-settings
+  (treesit-font-lock-rules
+    :language 'comment
+    :feature 'comment-tag
+    ;; The host language already paints the whole comment.
+    :override t
+    `( (tag (name) @font-lock-warning-face)
+       (tag (user) @font-lock-constant-face)
+       (uri) @typespec-ts-another-mode--fontify-uri))
+  "Tree-sitter font-lock settings for the `comment' language.
+It is embedded in the comments of `typespec-ts-another-mode'.")
+
+(defvar typespec-ts-another-mode--comment-range-query
+  (treesit-query-compile
+    'typespec
+    '([(single_line_comment) (multi_line_comment)] @capture))
+  "Tree-sitter query that captures the comments of `typespec-ts-another-mode'.
+It follows the injection query of tree-sitter-typespec,
+which parses the comments with the `comment' language.")
+
+(defun typespec-ts-another-mode--comment-ranges ()
+  "Return the ranges of all the comments of the buffer.
+Each range also covers the whitespace character that follows the comment.
+A parser reads its ranges as one continuous text,
+so without a separator a token could go on into the next comment.
+For example, a URL at the end of a comment would swallow
+the `//' of the next comment and all the code between them."
+  (mapcar
+    (lambda (range)
+      (let ((end (cdr range)))
+        (cons (car range) (if (memq (char-after end) '(?\n ?\r ?\s ?\t)) (1+ end) end))))
+    (treesit-query-range 'typespec typespec-ts-another-mode--comment-range-query)))
+
+(defun typespec-ts-another-mode--update-comment-ranges (_beg _end)
+  "Make the `comment' parser read all the comments of the buffer.
+The region between _BEG and _END is ignored
+and the ranges are always computed for the whole buffer.
+
+This function is used instead of the `:embed' and `:host' keywords
+of `treesit-range-rules' to keep the embedding private to font-lock.
+With these keywords, Emacs 31 marks the embedded ranges with overlays,
+and `treesit-node-at' without a language prefers the embedded parser there.
+Then commands that expect a node of the host language,
+such as `fill-paragraph' by `c-ts-common', stop working inside comments."
+  (dolist (parser (treesit-parser-list nil 'comment))
+    (treesit-parser-set-included-ranges
+      parser
+      (or (typespec-ts-another-mode--comment-ranges)
+        ;; Without any range, the parser would read the whole buffer.
+        `((,(point-min) . ,(point-min)))))))
+
+(defvar typespec-ts-another-mode--range-settings
+  (treesit-range-rules #'typespec-ts-another-mode--update-comment-ranges)
+  "Tree-sitter range settings for `typespec-ts-another-mode'.")
+
 (defvar typespec-ts-another-mode--font-lock-feature-list
-  '( (comment module variable-member)
+  '( (comment comment-tag module variable-member)
      (keyword string escape-sequence)
      (constant identifier number pattern attribute type)
      (function bracket delimiter))
@@ -240,12 +327,28 @@ the tree-sitter `typespec-ts-another-mode' grammar."
 
 ;;;###autoload
 (defun typespec-ts-another-mode-grammar-install ()
-  "Install the TypeSpec tree-sitter grammar."
+  "Install the tree-sitter grammars for `typespec-ts-another-mode'.
+They are the `typespec' grammar and the `comment' grammar.
+The `comment' grammar is optional,
+so only a failure to install the `typespec' grammar is an error."
   (interactive)
-  (let ((treesit-language-source-alist `((typespec . ,(ensure-list typespec-ts-another-mode-grammar)))))
-    (treesit-install-language-grammar 'typespec))
+  (let ((treesit-language-source-alist
+          `( (typespec . ,(ensure-list typespec-ts-another-mode-grammar))
+             (comment . ,(ensure-list typespec-ts-another-mode-comment-grammar)))))
+    (treesit-install-language-grammar 'typespec)
+    (treesit-install-language-grammar 'comment))
   (unless (treesit-ready-p 'typespec)
     (error "Tree-sitter for TypeSpec isn't available")))
+
+(defun typespec-ts-another-mode--language-at-point (_point)
+  "Return the language at _POINT, which is always `typespec'.
+The `comment' language is embedded only for font-lock.
+Indentation and the comment commands need the host language
+even inside comments.
+Without this function, Emacs 30 would take the language
+of the most recently created parser, which is `comment',
+and look for its indent rules."
+  'typespec)
 
 ;;;###autoload
 (define-derived-mode typespec-ts-another-mode prog-mode "TypeSpec"
@@ -254,7 +357,9 @@ the tree-sitter `typespec-ts-another-mode' grammar."
   :group 'typespec-ts-another
 
   (when (treesit-ready-p 'typespec)
-    (treesit-parser-create 'typespec)
+    ;; Emacs can not guess the primary parser
+    ;; when `treesit-range-settings' holds a function.
+    (setq-local treesit-primary-parser (treesit-parser-create 'typespec))
 
     ;; Comments.
     (c-ts-common-comment-setup)
@@ -262,6 +367,15 @@ the tree-sitter `typespec-ts-another-mode' grammar."
     ;; Font-lock.
     (setq-local treesit-font-lock-settings typespec-ts-another-mode--font-lock-settings)
     (setq-local treesit-font-lock-feature-list typespec-ts-another-mode--font-lock-feature-list)
+
+    ;; Injections.
+    ;; The `comment' grammar is optional.
+    (when (treesit-ready-p 'comment t)
+      (treesit-parser-create 'comment)
+      (setq-local treesit-language-at-point-function #'typespec-ts-another-mode--language-at-point)
+      (setq-local treesit-range-settings typespec-ts-another-mode--range-settings)
+      (setq-local treesit-font-lock-settings
+        (append treesit-font-lock-settings typespec-ts-another-mode--comment-font-lock-settings)))
 
     ;; Indent.
     (setq-local treesit-simple-indent-rules typespec-ts-another-mode--indent-rules)
