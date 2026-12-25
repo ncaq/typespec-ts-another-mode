@@ -45,6 +45,9 @@
 
 (require 'c-ts-common)
 
+;; Emacs 29 does not have this variable.
+(defvar treesit-primary-parser)
+
 (defcustom typespec-ts-another-mode-grammar
   '("https://github.com/happenslol/tree-sitter-typespec/")
   "URL or a cons cell of URL and revision.
@@ -256,14 +259,48 @@ tags and links inside comments."
   "Tree-sitter font-lock settings for the `comment' language.
 It is embedded in the comments of `typespec-ts-another-mode'.")
 
-(defvar typespec-ts-another-mode--range-settings
-  (treesit-range-rules
-    :embed 'comment
-    :host 'typespec
+(defvar typespec-ts-another-mode--comment-range-query
+  (treesit-query-compile
+    'typespec
     '([(single_line_comment) (multi_line_comment)] @capture))
-  "Tree-sitter range settings for `typespec-ts-another-mode'.
+  "Tree-sitter query that captures the comments of `typespec-ts-another-mode'.
 It follows the injection query of tree-sitter-typespec,
 which parses the comments with the `comment' language.")
+
+(defun typespec-ts-another-mode--comment-ranges ()
+  "Return the ranges of all the comments of the buffer.
+Each range also covers the whitespace character that follows the comment.
+A parser reads its ranges as one continuous text,
+so without a separator a token could go on into the next comment.
+For example, a URL at the end of a comment would swallow
+the `//' of the next comment and all the code between them."
+  (mapcar
+    (lambda (range)
+      (let ((end (cdr range)))
+        (cons (car range) (if (memq (char-after end) '(?\n ?\r ?\s ?\t)) (1+ end) end))))
+    (treesit-query-range 'typespec typespec-ts-another-mode--comment-range-query)))
+
+(defun typespec-ts-another-mode--update-comment-ranges (_beg _end)
+  "Make the `comment' parser read all the comments of the buffer.
+The region between _BEG and _END is ignored
+and the ranges are always computed for the whole buffer.
+
+This function is used instead of the `:embed' and `:host' keywords
+of `treesit-range-rules' to keep the embedding private to font-lock.
+With these keywords, Emacs 31 marks the embedded ranges with overlays,
+and `treesit-node-at' without a language prefers the embedded parser there.
+Then commands that expect a node of the host language,
+such as `fill-paragraph' by `c-ts-common', stop working inside comments."
+  (dolist (parser (treesit-parser-list nil 'comment))
+    (treesit-parser-set-included-ranges
+      parser
+      (or (typespec-ts-another-mode--comment-ranges)
+        ;; Without any range, the parser would read the whole buffer.
+        `((,(point-min) . ,(point-min)))))))
+
+(defvar typespec-ts-another-mode--range-settings
+  (treesit-range-rules #'typespec-ts-another-mode--update-comment-ranges)
+  "Tree-sitter range settings for `typespec-ts-another-mode'.")
 
 (defvar typespec-ts-another-mode--font-lock-feature-list
   '( (comment comment-tag module variable-member)
@@ -292,8 +329,9 @@ so only a failure to install the `typespec' grammar is an error."
 The `comment' language is embedded only for font-lock.
 Indentation and the comment commands need the host language
 even inside comments.
-Without this function, Emacs would look for the indent rules
-of the `comment' language."
+Without this function, Emacs 30 would take the language
+of the most recently created parser, which is `comment',
+and look for its indent rules."
   'typespec)
 
 ;;;###autoload
@@ -303,7 +341,9 @@ of the `comment' language."
   :group 'typespec-ts-another
 
   (when (treesit-ready-p 'typespec)
-    (treesit-parser-create 'typespec)
+    ;; Emacs can not guess the primary parser
+    ;; when `treesit-range-settings' holds a function.
+    (setq-local treesit-primary-parser (treesit-parser-create 'typespec))
 
     ;; Comments.
     (c-ts-common-comment-setup)
